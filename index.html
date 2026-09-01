@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no">
+<title>Waypoint — turn your timeline into a route film</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap');
+
+  :root{
+    --bg: #0a0e17;
+    --panel: #10182a;
+    --panel-border: #202c45;
+    --ink: #e7ecf5;
+    --muted: #8994ac;
+    --accent: #ff8a3d;
+    --accent-dim: #a85a2a;
+    --accent-soft: rgba(255,138,61,0.14);
+    --good: #4fd1a5;
+    --danger: #ff6b6b;
+    --radius: 10px;
+  }
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0; height:100%; background:var(--bg); color:var(--ink);
+    font-family:'IBM Plex Sans', sans-serif;
+    -webkit-font-smoothing:antialiased;
+    overscroll-behavior:none;
+  }
+  h1,h2,h3, .display{ font-family:'Space Grotesk', sans-serif; }
+  button{ font-family:inherit; }
+
+  #app{ position:relative; width:100%; height:100dvh; overflow:hidden; }
+  #map{ position:absolute; inset:0; }
+
+  /* ---------- top bar ---------- */
+  #topbar{
+    position:absolute; top:0; left:0; right:0; z-index:5;
+    display:flex; align-items:center; justify-content:space-between;
+    padding:16px 20px;
+    pointer-events:none;
+  }
+  .brand{
+    display:flex; align-items:baseline; gap:9px;
+    pointer-events:auto;
+  }
+  .brand .mark{
+    width:9px; height:9px; border-radius:50%;
+    background:var(--accent);
+    box-shadow:0 0 0 4px var(--accent-soft);
+  }
+  .brand span{ font-size:17px; font-weight:600; letter-spacing:0.2px; }
+  .brand small{ color:var(--muted); font-size:12px; font-weight:400; }
+
+  #styleToggle{
+    pointer-events:auto;
+    display:flex; background:var(--panel); border:1px solid var(--panel-border);
+    border-radius:999px; padding:3px; gap:2px;
+  }
+  #styleToggle button{
+    border:none; background:transparent; color:var(--muted);
+    padding:7px 14px; border-radius:999px; font-size:13px; cursor:pointer;
+    transition:background .15s, color .15s;
+  }
+  #styleToggle button.active{ background:var(--ink); color:#0a0e17; }
+
+  /* ---------- upload screen ---------- */
+  #uploadScreen{
+    position:absolute; inset:0; z-index:20;
+    display:flex; align-items:center; justify-content:center;
+    background:
+      radial-gradient(ellipse 900px 500px at 50% 20%, rgba(255,138,61,0.09), transparent 60%),
+      var(--bg);
+    padding:24px;
+  }
+  #uploadCard{
+    max-width:460px; width:100%; text-align:left;
+  }
+  #uploadCard .eyebrow{
+    color:var(--accent); font-family:'IBM Plex Mono', monospace; font-size:12px;
+    margin-bottom:14px;
+  }
+  #uploadCard h1{
+    font-size:34px; line-height:1.15; margin:0 0 14px; font-weight:500;
+    letter-spacing:-0.5px;
+  }
+  #uploadCard p.lead{
+    color:var(--muted); font-size:15px; line-height:1.6; margin:0 0 28px;
+  }
+  #dropzone{
+    border:1.5px dashed var(--panel-border);
+    border-radius:var(--radius);
+    padding:28px 22px;
+    text-align:center;
+    cursor:pointer;
+    transition:border-color .15s, background .15s;
+    background:var(--panel);
+  }
+  #dropzone:hover, #dropzone.drag{
+    border-color:var(--accent);
+    background:rgba(255,138,61,0.05);
+  }
+  #dropzone .icon{ font-size:26px; margin-bottom:8px; }
+  #dropzone .main{ font-size:14.5px; font-weight:500; }
+  #dropzone .sub{ color:var(--muted); font-size:12.5px; margin-top:5px; }
+  #fileInput{ display:none; }
+
+  #howto{
+    margin-top:20px; padding-top:18px; border-top:1px solid var(--panel-border);
+    color:var(--muted); font-size:12.5px; line-height:1.7;
+  }
+  #howto b{ color:var(--ink); font-weight:500; }
+  #privacyNote{
+    margin-top:14px; font-size:12px; color:var(--good); display:flex; gap:7px; align-items:flex-start;
+  }
+
+  #parseError{
+    margin-top:16px; padding:12px 14px; border-radius:8px;
+    background:rgba(255,107,107,0.1); border:1px solid rgba(255,107,107,0.3);
+    color:#ffb3b3; font-size:13px; line-height:1.5; display:none;
+  }
+
+  /* ---------- loading ---------- */
+  #loadingOverlay{
+    position:absolute; inset:0; z-index:25; display:none;
+    align-items:center; justify-content:center; background:rgba(10,14,23,0.85);
+    backdrop-filter: blur(2px);
+  }
+  #loadingOverlay .box{ text-align:center; }
+  .spinner{
+    width:28px; height:28px; border-radius:50%;
+    border:2.5px solid var(--panel-border); border-top-color:var(--accent);
+    animation:spin .8s linear infinite; margin:0 auto 14px;
+  }
+  @keyframes spin{ to{ transform:rotate(360deg); } }
+  #loadingOverlay .msg{ color:var(--muted); font-size:13.5px; }
+
+  /* ---------- side stats panel ---------- */
+  #statsPanel{
+    position:absolute; top:70px; left:20px; z-index:5;
+    background:var(--panel); border:1px solid var(--panel-border);
+    border-radius:var(--radius); padding:16px 18px; width:200px;
+    display:none;
+  }
+  #statsPanel .row{ display:flex; justify-content:space-between; margin-bottom:9px; font-size:12.5px; }
+  #statsPanel .row:last-child{ margin-bottom:0; }
+  #statsPanel .row .k{ color:var(--muted); }
+  #statsPanel .row .v{ font-family:'IBM Plex Mono', monospace; font-weight:500; }
+
+  /* ---------- bottom control dock ---------- */
+  #dock{
+    position:absolute; left:0; right:0; bottom:0; z-index:10;
+    padding:16px;
+    display:flex; justify-content:center;
+  }
+  #dockInner{
+    width:100%; max-width:640px;
+    background:rgba(16,24,42,0.92);
+    backdrop-filter: blur(10px);
+    border:1px solid var(--panel-border);
+    border-radius:14px;
+    padding:14px 16px 16px;
+  }
+  #scrubRow{
+    display:flex; align-items:center; gap:10px; margin-bottom:12px;
+  }
+  #scrub{
+    flex:1; -webkit-appearance:none; appearance:none;
+    height:4px; border-radius:2px; background:var(--panel-border);
+    outline:none; cursor:pointer;
+  }
+  #scrub::-webkit-slider-thumb{
+    -webkit-appearance:none; width:13px; height:13px; border-radius:50%;
+    background:var(--accent); cursor:pointer; box-shadow:0 0 0 4px var(--accent-soft);
+  }
+  #scrub::-moz-range-thumb{
+    width:13px; height:13px; border-radius:50%; background:var(--accent); border:none;
+    box-shadow:0 0 0 4px var(--accent-soft);
+  }
+  #timeLabel{
+    font-family:'IBM Plex Mono', monospace; font-size:12px; color:var(--muted);
+    min-width:44px; text-align:right;
+  }
+  #controlsRow{ display:flex; align-items:center; gap:8px; }
+  .iconBtn{
+    border:1px solid var(--panel-border); background:#131d33; color:var(--ink);
+    border-radius:9px; width:40px; height:40px; display:flex; align-items:center; justify-content:center;
+    cursor:pointer; font-size:16px; flex-shrink:0; transition:background .15s, border-color .15s;
+  }
+  .iconBtn:hover{ border-color:#33436b; }
+  .iconBtn:active{ transform:scale(0.96); }
+  .iconBtn.primary{ background:var(--accent); color:#180d04; border-color:var(--accent); }
+
+  #durationGroup{
+    display:flex; align-items:center; gap:8px; margin-left:auto;
+    color:var(--muted); font-size:12px;
+  }
+  #durationSelect{
+    background:#131d33; color:var(--ink); border:1px solid var(--panel-border);
+    border-radius:7px; padding:6px 8px; font-size:12px; font-family:inherit; cursor:pointer;
+  }
+
+  #recordBtn{
+    display:flex; align-items:center; gap:7px;
+    background:transparent; border:1px solid var(--panel-border); color:var(--ink);
+    border-radius:9px; padding:0 14px; height:40px; cursor:pointer; font-size:13px; font-weight:500;
+    transition:border-color .15s, background .15s;
+  }
+  #recordBtn:hover{ border-color:var(--accent); }
+  #recordBtn .dot{ width:8px; height:8px; border-radius:50%; background:var(--danger); }
+  #recordBtn.recording{ border-color:var(--danger); background:rgba(255,107,107,0.08); }
+  #recordBtn.recording .dot{ animation: pulse 1s infinite; }
+  @keyframes pulse{ 0%,100%{opacity:1;} 50%{opacity:0.25;} }
+
+  #newFileBtn{
+    background:transparent; border:none; color:var(--muted); font-size:12px;
+    cursor:pointer; text-decoration:underline; text-underline-offset:2px;
+  }
+
+  #downloadToast{
+    position:absolute; bottom:100px; left:50%; transform:translateX(-50%) translateY(10px);
+    background:var(--good); color:#062017; padding:11px 18px; border-radius:9px;
+    font-size:13.5px; font-weight:500; z-index:15; opacity:0; pointer-events:none;
+    transition:opacity .2s, transform .2s;
+    display:flex; align-items:center; gap:10px;
+  }
+  #downloadToast.show{ opacity:1; transform:translateX(-50%) translateY(0); pointer-events:auto; }
+  #downloadToast a{ color:#062017; font-weight:700; text-decoration:underline; }
+
+  @media (max-width:640px){
+    #uploadCard h1{ font-size:27px; }
+    #statsPanel{ left:12px; right:12px; width:auto; top:64px;
+      display:none !important;
+    }
+    #statsPanelMobile{
+      display:flex; gap:14px; overflow-x:auto; padding:0 2px 2px;
+    }
+    #dock{ padding:10px; }
+    #dockInner{ padding:12px 12px 14px; border-radius:12px; }
+    #durationGroup{ display:none; }
+    .brand small{ display:none; }
+  }
+</style>
+</head>
+<body>
+
+<div id="app">
+  <div id="map"></div>
+
+  <!-- top bar -->
+  <div id="topbar">
+    <div class="brand"><span class="mark"></span><span>Waypoint</span><small>&nbsp;— route films from your timeline</small></div>
+    <div id="styleToggle">
+      <button data-style="dark" class="active">Dark</button>
+      <button data-style="light">Light</button>
+    </div>
+  </div>
+
+  <!-- upload screen -->
+  <div id="uploadScreen">
+    <div id="uploadCard">
+      <div class="eyebrow">timeline.json → route film</div>
+      <h1>Watch everywhere you've been, in a minute or less.</h1>
+      <p class="lead">Drop in a Google Timeline export and Waypoint traces your movement across a map, speeding up the quiet stretches so a year of travel plays back in 30–60 seconds. Export it as a video when you're done.</p>
+
+      <div id="dropzone">
+        <div class="icon">◎</div>
+        <div class="main">Drop your timeline.json here, or tap to choose a file</div>
+        <div class="sub">Works with Google Maps Timeline / Location History exports</div>
+        <input type="file" id="fileInput" accept=".json,application/json">
+      </div>
+
+      <div id="parseError"></div>
+
+      <div id="howto">
+        <b>Where to get this file:</b> On Android, Google Maps → Settings → Your Timeline → Export Timeline Data. On the web, Google Takeout will also include a Semantic Location History export that works here.
+      </div>
+      <div id="privacyNote">🔒&nbsp; Your file never leaves this browser — everything is parsed and rendered locally on your device.</div>
+    </div>
+  </div>
+
+  <!-- loading -->
+  <div id="loadingOverlay">
+    <div class="box">
+      <div class="spinner"></div>
+      <div class="msg" id="loadingMsg">Reading your timeline…</div>
+    </div>
+  </div>
+
+  <!-- stats -->
+  <div id="statsPanel">
+    <div class="row"><span class="k">Range</span><span class="v" id="statRange">—</span></div>
+    <div class="row"><span class="k">Distance</span><span class="v" id="statDistance">—</span></div>
+    <div class="row"><span class="k">Stops</span><span class="v" id="statStops">—</span></div>
+    <div class="row"><span class="k">Points</span><span class="v" id="statPoints">—</span></div>
+  </div>
+
+  <!-- bottom dock -->
+  <div id="dock">
+    <div id="dockInner">
+      <div id="scrubRow">
+        <input type="range" id="scrub" min="0" max="1000" value="0">
+        <span id="timeLabel">0:00</span>
+      </div>
+      <div id="controlsRow">
+        <button class="iconBtn primary" id="playBtn" title="Play / pause">▶</button>
+        <button class="iconBtn" id="restartBtn" title="Restart">⟲</button>
+        <button id="recordBtn" title="Record this playback as a video"><span class="dot"></span>Record</button>
+        <div id="durationGroup">
+          Target length
+          <select id="durationSelect">
+            <option value="30">30s</option>
+            <option value="45" selected>45s</option>
+            <option value="60">60s</option>
+          </select>
+        </div>
+        <button id="newFileBtn">New file</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="downloadToast">
+    <span id="toastMsg">Video ready</span>
+  </div>
+</div>
+
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+(function(){
+  "use strict";
+
+  // ---------------------------------------------------------------
+  // Map styles — CARTO basemaps (no API key required for these)
+  // ---------------------------------------------------------------
+  const STYLES = {
+    dark: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
+    light: 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json'
+  };
+
+  const els = {
+    uploadScreen: document.getElementById('uploadScreen'),
+    dropzone: document.getElementById('dropzone'),
+    fileInput: document.getElementById('fileInput'),
+    parseError: document.getElementById('parseError'),
+    loadingOverlay: document.getElementById('loadingOverlay'),
+    loadingMsg: document.getElementById('loadingMsg'),
+    statsPanel: document.getElementById('statsPanel'),
+    statRange: document.getElementById('statRange'),
+    statDistance: document.getElementById('statDistance'),
+    statStops: document.getElementById('statStops'),
+    statPoints: document.getElementById('statPoints'),
+    dock: document.getElementById('dock'),
+    scrub: document.getElementById('scrub'),
+    timeLabel: document.getElementById('timeLabel'),
+    playBtn: document.getElementById('playBtn'),
+    restartBtn: document.getElementById('restartBtn'),
+    recordBtn: document.getElementById('recordBtn'),
+    durationSelect: document.getElementById('durationSelect'),
+    newFileBtn: document.getElementById('newFileBtn'),
+    styleToggle: document.getElementById('styleToggle'),
+    toast: document.getElementById('downloadToast'),
+    toastMsg: document.getElementById('toastMsg'),
+  };
+
+  // dock/stats hidden until a file is loaded
+  els.dock.style.display = 'none';
+
+  const map = new maplibregl.Map({
+    container: 'map',
+    style: STYLES.dark,
+    center: [0, 20],
+    zoom: 1.4,
+    attributionControl: { compact: true }
+  });
+  map.addControl(new maplibregl.NavigationControl({ showCompass:false }), 'top-right');
+
+  let currentStyleKey = 'dark';
+  els.styleToggle.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-style]');
+    if (!btn) return;
+    const key = btn.dataset.style;
+    if (key === currentStyleKey) return;
+    currentStyleKey = key;
+    [...els.styleToggle.children].forEach(b => b.classList.toggle('active', b === btn));
+    map.setStyle(STYLES[key]);
+    map.once('styledata', () => { if (route) rebuildRouteLayers(); });
+  });
+
+  // ---------------------------------------------------------------
+  // Parsing: support the several shapes Google Timeline exports use
+  // ---------------------------------------------------------------
+
+  function toMillis(t) {
+    if (t == null) return null;
+    if (typeof t === 'number') return t > 1e14 ? Math.round(t/1000) : t; // timestampMs vs microseconds
+    if (typeof t === 'string') {
+      const ms = Date.parse(t);
+      return isNaN(ms) ? null : ms;
+    }
+    return null;
+  }
+
+  function parsePointFromLatLng(str) {
+    // "12.345,-98.765"
+    if (typeof str !== 'string') return null;
+    const parts = str.split(',').map(s => parseFloat(s.trim()));
+    if (parts.length !== 2 || parts.some(isNaN)) return null;
+    return { lat: parts[0], lng: parts[1] };
+  }
+
+  function e7(v){ return v / 1e7; }
+
+  function extractPoints(json) {
+    const points = [];
+
+    // Shape A: new on-device export — { semanticSegments: [...] }
+    if (Array.isArray(json.semanticSegments)) {
+      for (const seg of json.semanticSegments) {
+        const t0 = toMillis(seg.startTime);
+        const t1 = toMillis(seg.endTime);
+        if (seg.visit && seg.visit.topCandidate && seg.visit.topCandidate.placeLocation) {
+          const p = parsePointFromLatLng(seg.visit.topCandidate.placeLocation.latLng);
+          if (p && t0 != null) points.push({ lat:p.lat, lng:p.lng, t:t0, kind:'visit' });
+          if (p && t1 != null && t1 !== t0) points.push({ lat:p.lat, lng:p.lng, t:t1, kind:'visit' });
+        } else if (seg.timelinePath) {
+          for (const tp of seg.timelinePath) {
+            const p = parsePointFromLatLng(tp.point);
+            const t = toMillis(tp.time) || t0;
+            if (p && t != null) points.push({ lat:p.lat, lng:p.lng, t, kind:'path' });
+          }
+        } else if (seg.activity) {
+          const startP = seg.activity.start && parsePointFromLatLng(seg.activity.start.latLng);
+          const endP = seg.activity.end && parsePointFromLatLng(seg.activity.end.latLng);
+          if (startP && t0 != null) points.push({ lat:startP.lat, lng:startP.lng, t:t0, kind:'activity' });
+          if (endP && t1 != null) points.push({ lat:endP.lat, lng:endP.lng, t:t1, kind:'activity' });
+        }
+      }
+    }
+
+    // Shape B: older export — { timelineObjects: [...] }
+    if (Array.isArray(json.timelineObjects)) {
+      for (const obj of json.timelineObjects) {
+        if (obj.placeVisit) {
+          const loc = obj.placeVisit.location;
+          const dur = obj.placeVisit.duration || {};
+          const t0 = toMillis(dur.startTimestamp || dur.startTimestampMs);
+          const t1 = toMillis(dur.endTimestamp || dur.endTimestampMs);
+          if (loc && loc.latitudeE7 != null) {
+            const lat = e7(loc.latitudeE7), lng = e7(loc.longitudeE7);
+            if (t0 != null) points.push({ lat, lng, t:t0, kind:'visit' });
+            if (t1 != null && t1 !== t0) points.push({ lat, lng, t:t1, kind:'visit' });
+          }
+        } else if (obj.activitySegment) {
+          const seg = obj.activitySegment;
+          const dur = seg.duration || {};
+          const t0 = toMillis(dur.startTimestamp || dur.startTimestampMs);
+          const t1 = toMillis(dur.endTimestamp || dur.endTimestampMs);
+          const sp = seg.startLocation, ep = seg.endLocation;
+          if (sp && sp.latitudeE7 != null && t0 != null) points.push({ lat:e7(sp.latitudeE7), lng:e7(sp.longitudeE7), t:t0, kind:'activity' });
+          if (Array.isArray(seg.waypointPath && seg.waypointPath.waypoints)) {
+            const wps = seg.waypointPath.waypoints;
+            wps.forEach((wp, i) => {
+              if (wp.latE7 == null) return;
+              const t = t0 != null && t1 != null ? t0 + (t1 - t0) * (i / Math.max(1, wps.length - 1)) : t0;
+              points.push({ lat:e7(wp.latE7), lng:e7(wp.lngE7), t, kind:'path' });
+            });
+          }
+          if (ep && ep.latitudeE7 != null && t1 != null) points.push({ lat:e7(ep.latitudeE7), lng:e7(ep.longitudeE7), t:t1, kind:'activity' });
+        }
+      }
+    }
+
+    // Shape C: raw location history — { locations: [{ latitudeE7, longitudeE7, timestampMs }] }
+    if (Array.isArray(json.locations)) {
+      for (const loc of json.locations) {
+        const t = toMillis(loc.timestampMs || loc.timestamp);
+        if (loc.latitudeE7 != null && t != null) {
+          points.push({ lat:e7(loc.latitudeE7), lng:e7(loc.longitudeE7), t, kind:'path' });
+        } else if (loc.latLng) {
+          const p = parsePointFromLatLng(loc.latLng);
+          if (p && t != null) points.push({ lat:p.lat, lng:p.lng, t, kind:'path' });
+        }
+      }
+    }
+
+    // Shape D: bare array of {lat,lng,timestamp}
+    if (Array.isArray(json) ) {
+      for (const loc of json) {
+        const t = toMillis(loc.timestamp || loc.time || loc.timestampMs);
+        const lat = loc.lat ?? loc.latitude;
+        const lng = loc.lng ?? loc.lon ?? loc.longitude;
+        if (lat != null && lng != null && t != null) points.push({ lat, lng, t, kind:'path' });
+      }
+    }
+
+    // dedupe + sort + basic sanity filter
+    const seen = new Set();
+    const clean = points.filter(p => {
+      if (p.lat == null || p.lng == null || p.t == null) return false;
+      if (Math.abs(p.lat) > 90 || Math.abs(p.lng) > 180) return false;
+      const key = p.t + '_' + p.lat.toFixed(5) + '_' + p.lng.toFixed(5);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    clean.sort((a,b) => a.t - b.t);
+    return clean;
+  }
+
+  function haversineKm(a, b) {
+    const R = 6371;
+    const dLat = (b.lat - a.lat) * Math.PI / 180;
+    const dLng = (b.lng - a.lng) * Math.PI / 180;
+    const s = Math.sin(dLat/2)**2 + Math.cos(a.lat*Math.PI/180) * Math.cos(b.lat*Math.PI/180) * Math.sin(dLng/2)**2;
+    return 2 * R * Math.asin(Math.sqrt(s));
+  }
+
+  // Build the animation route: points + per-hop "weight" used to allocate
+  // playback time, so long dead-time gaps and huge flights don't eat the budget.
+  function buildRoute(points) {
+    // downsample if huge, keep it responsive on mobile
+    let pts = points;
+    const MAX_POINTS = 2500;
+    if (pts.length > MAX_POINTS) {
+      const step = pts.length / MAX_POINTS;
+      const sampled = [];
+      for (let i=0; i<MAX_POINTS; i++) sampled.push(pts[Math.floor(i*step)]);
+      sampled.push(pts[pts.length-1]);
+      pts = sampled;
+    }
+
+    let totalKm = 0;
+    let stops = 0;
+    const hops = [];
+    for (let i=1; i<pts.length; i++) {
+      const km = haversineKm(pts[i-1], pts[i]);
+      totalKm += km;
+      if (km < 0.05) stops++;
+      // weight: sqrt-compressed distance, with a floor so stationary spans still register
+      const weight = Math.max(0.4, Math.sqrt(km + 0.02));
+      hops.push(weight);
+    }
+    const totalWeight = hops.reduce((a,b)=>a+b, 0) || 1;
+    let acc = 0;
+    const cumulative = [0];
+    for (const w of hops) { acc += w; cumulative.push(acc / totalWeight); }
+
+    return { points: pts, cumulative, totalKm, stops };
+  }
+
+  // given progress 0..1, find interpolated {lat,lng} and current index
+  function positionAtProgress(route, progress) {
+    const cum = route.cumulative;
+    const pts = route.points;
+    if (pts.length === 1) return { lat:pts[0].lat, lng:pts[0].lng, idx:0 };
+    let lo = 0, hi = cum.length - 1;
+    while (lo < hi - 1) {
+      const mid = (lo + hi) >> 1;
+      if (cum[mid] <= progress) lo = mid; else hi = mid;
+    }
+    const segStart = cum[lo], segEnd = cum[hi];
+    const localT = segEnd > segStart ? (progress - segStart) / (segEnd - segStart) : 0;
+    const a = pts[lo], b = pts[hi];
+    return {
+      lat: a.lat + (b.lat - a.lat) * localT,
+      lng: a.lng + (b.lng - a.lng) * localT,
+      idx: hi
+    };
+  }
+
+  // ---------------------------------------------------------------
+  // State
+  // ---------------------------------------------------------------
+  let route = null;
+  let animId = null;
+  let playing = false;
+  let startTs = null;
+  let elapsedAtPause = 0;
+  let durationMs = 45000;
+  let mediaRecorder = null;
+  let recordedChunks = [];
+
+  function fmtTime(ms) {
+    const s = Math.max(0, Math.round(ms/1000));
+    return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0');
+  }
+
+  function fmtDate(ms) {
+    return new Date(ms).toLocaleDateString(undefined, { year:'numeric', month:'short', day:'numeric' });
+  }
+
+  // ---------------------------------------------------------------
+  // Map layers
+  // ---------------------------------------------------------------
+  function rebuildRouteLayers() {
+    const fullLine = {
+      type:'Feature', geometry:{ type:'LineString', coordinates: route.points.map(p=>[p.lng,p.lat]) }
+    };
+    const trail = { type:'Feature', geometry:{ type:'LineString', coordinates: [] } };
+    const marker = { type:'Feature', geometry:{ type:'Point', coordinates: [route.points[0].lng, route.points[0].lat] } };
+
+    if (map.getSource('full-route')) map.getSource('full-route').setData(fullLine);
+    else map.addSource('full-route', { type:'geojson', data: fullLine });
+
+    if (map.getSource('trail')) map.getSource('trail').setData(trail);
+    else map.addSource('trail', { type:'geojson', data: trail });
+
+    if (map.getSource('marker')) map.getSource('marker').setData(marker);
+    else map.addSource('marker', { type:'geojson', data: marker });
+
+    if (!map.getLayer('full-route-line')) {
+      map.addLayer({
+        id:'full-route-line', type:'line', source:'full-route',
+        paint: { 'line-color': currentStyleKey==='dark' ? '#2a3a5c' : '#c9d3e6', 'line-width': 1.4, 'line-opacity':0.6 }
+      });
+    }
+    if (!map.getLayer('trail-glow')) {
+      map.addLayer({
+        id:'trail-glow', type:'line', source:'trail',
+        paint: { 'line-color':'#ff8a3d', 'line-width': 7, 'line-opacity':0.18, 'line-blur': 3 }
+      });
+    }
+    if (!map.getLayer('trail-line')) {
+      map.addLayer({
+        id:'trail-line', type:'line', source:'trail',
+        paint: { 'line-color':'#ff8a3d', 'line-width': 2.6, 'line-opacity':0.95 }
+      });
+    }
+    if (!map.getLayer('marker-halo')) {
+      map.addLayer({
+        id:'marker-halo', type:'circle', source:'marker',
+        paint: { 'circle-radius': 11, 'circle-color':'#ff8a3d', 'circle-opacity':0.25 }
+      });
+    }
+    if (!map.getLayer('marker-dot')) {
+      map.addLayer({
+        id:'marker-dot', type:'circle', source:'marker',
+        paint: { 'circle-radius': 5, 'circle-color':'#ffb37a', 'circle-stroke-color':'#ff8a3d', 'circle-stroke-width':2 }
+      });
+    }
+  }
+
+  function fitToRoute() {
+    const bounds = new maplibregl.LngLatBounds();
+    route.points.forEach(p => bounds.extend([p.lng, p.lat]));
+    map.fitBounds(bounds, { padding: 60, duration: 0 });
+  }
+
+  function renderAtProgress(progress) {
+    const pos = positionAtProgress(route, progress);
+    const trailCoords = route.points.slice(0, pos.idx).map(p=>[p.lng,p.lat]);
+    trailCoords.push([pos.lng, pos.lat]);
+
+    if (map.getSource('trail')) map.getSource('trail').setData({ type:'Feature', geometry:{ type:'LineString', coordinates: trailCoords }});
+    if (map.getSource('marker')) map.getSource('marker').setData({ type:'Feature', geometry:{ type:'Point', coordinates:[pos.lng,pos.lat] }});
+
+    map.easeTo({ center:[pos.lng, pos.lat], duration: 0 });
+
+    els.scrub.value = Math.round(progress * 1000);
+    els.timeLabel.textContent = fmtTime(progress * durationMs);
+  }
+
+  // ---------------------------------------------------------------
+  // Playback loop
+  // ---------------------------------------------------------------
+  function tick(now) {
+    if (!playing) return;
+    const elapsed = elapsedAtPause + (now - startTs);
+    let progress = elapsed / durationMs;
+    if (progress >= 1) {
+      progress = 1;
+      renderAtProgress(progress);
+      pausePlayback();
+      if (mediaRecorder && mediaRecorder.state === 'recording') mediaRecorder.stop();
+      return;
+    }
+    renderAtProgress(progress);
+    animId = requestAnimationFrame(tick);
+  }
+
+  function startPlayback() {
+    if (!route) return;
+    playing = true;
+    els.playBtn.textContent = '⏸';
+    startTs = performance.now();
+    animId = requestAnimationFrame(tick);
+  }
+
+  function pausePlayback() {
+    playing = false;
+    els.playBtn.textContent = '▶';
+    if (animId) cancelAnimationFrame(animId);
+    const now = performance.now();
+    elapsedAtPause = elapsedAtPause + (startTs ? (now - startTs) : 0);
+  }
+
+  function restartPlayback() {
+    pausePlayback();
+    elapsedAtPause = 0;
+    renderAtProgress(0);
+  }
+
+  els.playBtn.addEventListener('click', () => {
+    if (!route) return;
+    if (playing) pausePlayback(); else startPlayback();
+  });
+  els.restartBtn.addEventListener('click', restartPlayback);
+
+  els.scrub.addEventListener('input', () => {
+    pausePlayback();
+    const progress = els.scrub.value / 1000;
+    elapsedAtPause = progress * durationMs;
+    renderAtProgress(progress);
+  });
+
+  els.durationSelect.addEventListener('change', () => {
+    const wasPlaying = playing;
+    const progress = elapsedAtPause / durationMs;
+    pausePlayback();
+    durationMs = parseInt(els.durationSelect.value, 10) * 1000;
+    elapsedAtPause = progress * durationMs;
+    renderAtProgress(progress);
+    if (wasPlaying) startPlayback();
+  });
+
+  els.newFileBtn.addEventListener('click', () => location.reload());
+
+  // ---------------------------------------------------------------
+  // File loading
+  // ---------------------------------------------------------------
+  function showError(msg) {
+    els.parseError.style.display = 'block';
+    els.parseError.textContent = msg;
+  }
+
+  function handleFile(file) {
+    els.parseError.style.display = 'none';
+    if (!file) return;
+    els.loadingOverlay.style.display = 'flex';
+    els.loadingMsg.textContent = 'Reading your timeline…';
+
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      let json;
+      try {
+        json = JSON.parse(e.target.result);
+      } catch (err) {
+        els.loadingOverlay.style.display = 'none';
+        showError("That doesn't look like valid JSON. Make sure you're uploading the raw timeline export file.");
+        return;
+      }
+      setTimeout(() => processJson(json), 30); // let the loading UI paint first
+    };
+    reader.onerror = () => {
+      els.loadingOverlay.style.display = 'none';
+      showError('Could not read that file. Please try again.');
+    };
+    reader.readAsText(file);
+  }
+
+  function processJson(json) {
+    els.loadingMsg.textContent = 'Plotting your movement…';
+    let points;
+    try {
+      points = extractPoints(json);
+    } catch (err) {
+      points = [];
+    }
+    els.loadingOverlay.style.display = 'none';
+
+    if (!points || points.length < 2) {
+      showError("Couldn't find enough location points in this file. Waypoint supports Google Timeline exports (semanticSegments / timelineObjects) and raw location-history JSON.");
+      return;
+    }
+
+    route = buildRoute(points);
+    els.uploadScreen.style.display = 'none';
+    els.dock.style.display = 'flex';
+    els.statsPanel.style.display = 'block';
+
+    els.statRange.textContent = fmtDate(points[0].t) + ' – ' + fmtDate(points[points.length-1].t);
+    els.statDistance.textContent = Math.round(route.totalKm).toLocaleString() + ' km';
+    els.statStops.textContent = route.stops.toLocaleString();
+    els.statPoints.textContent = route.points.length.toLocaleString();
+
+    durationMs = parseInt(els.durationSelect.value, 10) * 1000;
+
+    if (map.isStyleLoaded()) {
+      rebuildRouteLayers();
+      fitToRoute();
+      startPlayback();
+    } else {
+      map.once('load', () => { rebuildRouteLayers(); fitToRoute(); startPlayback(); });
+    }
+  }
+
+  els.dropzone.addEventListener('click', () => els.fileInput.click());
+  els.fileInput.addEventListener('change', (e) => handleFile(e.target.files[0]));
+  ['dragenter','dragover'].forEach(evt => els.dropzone.addEventListener(evt, (e) => {
+    e.preventDefault(); els.dropzone.classList.add('drag');
+  }));
+  ['dragleave','drop'].forEach(evt => els.dropzone.addEventListener(evt, (e) => {
+    e.preventDefault(); els.dropzone.classList.remove('drag');
+  }));
+  els.dropzone.addEventListener('drop', (e) => {
+    const file = e.dataTransfer.files[0];
+    handleFile(file);
+  });
+
+  // ---------------------------------------------------------------
+  // Video export via MediaRecorder (records the map canvas in real time)
+  // ---------------------------------------------------------------
+  function showToast(html, ms) {
+    els.toastMsg.innerHTML = html;
+    els.toast.classList.add('show');
+    if (ms) setTimeout(() => els.toast.classList.remove('show'), ms);
+  }
+
+  function pickMimeType() {
+    const candidates = [
+      'video/webm;codecs=vp9',
+      'video/webm;codecs=vp8',
+      'video/webm',
+      'video/mp4'
+    ];
+    for (const c of candidates) {
+      if (window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(c)) return c;
+    }
+    return '';
+  }
+
+  els.recordBtn.addEventListener('click', () => {
+    if (!route) return;
+    if (mediaRecorder && mediaRecorder.state === 'recording') return;
+
+    if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) {
+      showToast("This browser can't export video, but you can still watch the animation live.", 4000);
+      return;
+    }
+
+    const canvas = map.getCanvas();
+    const stream = canvas.captureStream(30);
+    const mimeType = pickMimeType();
+    recordedChunks = [];
+
+    try {
+      mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType, videoBitsPerSecond: 6_000_000 } : undefined);
+    } catch (err) {
+      showToast('Video recording is not supported in this browser.', 4000);
+      return;
+    }
+
+    mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) recordedChunks.push(e.data); };
+    mediaRecorder.onstop = () => {
+      els.recordBtn.classList.remove('recording');
+      els.recordBtn.querySelector('span:last-child')?.remove();
+      const label = els.recordBtn.childNodes[1];
+      if (label) label.textContent = 'Record';
+      const blob = new Blob(recordedChunks, { type: mimeType.split(';')[0] || 'video/webm' });
+      const url = URL.createObjectURL(blob);
+      const ext = (mimeType.includes('mp4')) ? 'mp4' : 'webm';
+      const a = document.createElement('a');
+      a.href = url; a.download = 'waypoint-route.' + ext;
+      showToast('Video ready — <a id="dlLink" href="'+url+'" download="waypoint-route.'+ext+'">download it here</a>', 0);
+      document.getElementById('dlLink').addEventListener('click', () => {
+        setTimeout(()=>els.toast.classList.remove('show'), 300);
+      });
+    };
+
+    restartPlayback();
+    mediaRecorder.start();
+    els.recordBtn.classList.add('recording');
+    const label = els.recordBtn.childNodes[1];
+    if (label) label.textContent = 'Recording…';
+    startPlayback();
+  });
+
+  // Escape closes the toast
+  els.toast.addEventListener('click', (e) => {
+    if (e.target === els.toast) els.toast.classList.remove('show');
+  });
+
+})();
+</script>
+</body>
+</html>
